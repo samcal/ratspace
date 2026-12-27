@@ -424,14 +424,46 @@ impl Component for Builder {
     fn render(&mut self, buf: &mut Buffer) {
         let area = buf.area;
         buf.set_style(area, Style::default().bg(PANEL).fg(TEXT));
-        let [title, context, body, feedback, hint] = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Length(1),
-            Constraint::Fill(1),
-            Constraint::Length(1),
-            Constraint::Length(1),
-        ])
-        .areas(area);
+        let empty = Rect::default();
+        let (title, context, body, feedback, hint) = match area.height {
+            0 => (empty, empty, empty, empty, empty),
+            1 => (empty, empty, area, empty, empty),
+            2 => {
+                let [title, body] =
+                    Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(area);
+                (title, empty, body, empty, empty)
+            }
+            3 => {
+                let [title, body, feedback] = Layout::vertical([
+                    Constraint::Length(1),
+                    Constraint::Fill(1),
+                    Constraint::Length(1),
+                ])
+                .areas(area);
+                (title, empty, body, feedback, empty)
+            }
+            4 => {
+                let [title, body, feedback, hint] = Layout::vertical([
+                    Constraint::Length(1),
+                    Constraint::Fill(1),
+                    Constraint::Length(1),
+                    Constraint::Length(1),
+                ])
+                .areas(area);
+                (title, empty, body, feedback, hint)
+            }
+            _ => {
+                let [title, context, body, feedback, hint] = Layout::vertical([
+                    Constraint::Length(1),
+                    Constraint::Length(1),
+                    Constraint::Fill(1),
+                    Constraint::Length(1),
+                    Constraint::Length(1),
+                ])
+                .areas(area);
+                (title, context, body, feedback, hint)
+            }
+        };
         if self.help {
             view::help(buf, &mut self.scroll);
             return;
@@ -538,6 +570,24 @@ impl Component for Builder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_panes_keep_a_visible_body_row() {
+        for height in 1..=4 {
+            let mut builder = Builder {
+                draft: "mismatch".into(),
+                ..Default::default()
+            };
+            let mut buf = Buffer::empty(Rect::new(0, 0, 24, height));
+            builder.render(&mut buf);
+            let text = buf
+                .content
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>();
+            assert!(text.contains("mismatch"), "height {height}: {text:?}");
+        }
+    }
 
     #[test]
     fn question_mark_is_punctuation_inside_a_draft() {

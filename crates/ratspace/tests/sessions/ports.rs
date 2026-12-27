@@ -453,13 +453,27 @@ fn rust_saves_run_once_and_publish_output_and_activity() {
     assert_eq!(ports["state"]["latest"], "ok\n");
     let activity = launch("notifications", &runner);
     until(|| shows(&activity, "Runner"));
-    let prompt = launch("prompt-builder", &runner);
+    let host = home.run(&["run", "--tab", "2", "--", "cat"])["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let prompt = home.run(&[
+        "component",
+        "run",
+        "prompt-builder",
+        "--pane",
+        &host,
+        "--scope",
+        "workspace",
+    ])["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    home.run(&["close", &host]);
+    home.run(&["component", "connect", &runner, &prompt]);
+    until(|| home.run(&["component", "inspect", &prompt])["source_panes"] == json!([runner]));
     key(&prompt, "ctrl+t");
-    until(|| shows(&prompt, "Review"));
-    for _ in 0..8 {
-        key(&prompt, "Down");
-    }
-    until(|| shows(&prompt, "mismatch"));
+    until(|| shows(&prompt, "Review") && shows(&prompt, "mismatch"));
     assert!(home.run(&["component", "ports", &prompt])["state"]["prompt"].is_null());
     std::thread::sleep(std::time::Duration::from_millis(400));
     assert_eq!(fs::read_to_string(root.join("runs")).unwrap(), "ran\n");
