@@ -174,6 +174,9 @@ pub(crate) struct FontConfig {
     pub(crate) family: String,
     /// Font size in logical pixels.
     pub(crate) size: f32,
+    /// Optional font file to register under the configured family.
+    #[serde(default)]
+    pub(crate) path: Option<std::path::PathBuf>,
 }
 
 /// Keyboard key-repeat settings.

@@ -306,7 +306,7 @@ fn continuous_pty_output_yields_to_keyboard_input_in_another_pane() {
 #[test]
 fn same_pixel_count_resize_draws_the_bottom_border_at_the_new_height() {
     let home = Home::new();
-    home.config("compositor.style.active_border_color = '#ff0000'\nbar.command = []");
+    home.config_with_font("compositor.style.active_border_color = '#ff0000'\nbar.command = []");
     let viewer = Viewer::attach(&home.run(&["open", "work"]));
     // Swap dimensions while the 800x480 frame is still in flight.
     viewer.send(json!({"Resize":{"width":480,"height":800,"scale":1.0}}));
@@ -1183,7 +1183,7 @@ fn wallpaper_blends_once_across_panes_and_stays_out_of_space() {
     let home = Home::new();
     let config = "compositor.animations.enabled = false\nbar.command = []\n\
                   [theme]\nbackground = '#000000'\nbackground_image = 'sky.png'";
-    home.config(config);
+    home.config_with_font(config);
     let path = home.0.path().join("ratspace/sky.png");
     image::RgbImage::from_pixel(32, 24, image::Rgb([200, 150, 100]))
         .save(&path)
@@ -1211,7 +1211,7 @@ fn wallpaper_blends_once_across_panes_and_stays_out_of_space() {
     until(|| home.run(&["tab", "list"]).as_array().unwrap().len() == 1);
     next_frame();
     assert_eq!(pixel(200), [40, 30, 20, 255]);
-    home.config(&format!("{config}\npane_opacity = 0.5"));
+    home.config_with_font(&format!("{config}\npane_opacity = 0.5"));
     home.run(&["reload"]);
     next_frame();
     assert_eq!(pixel(200), [100, 75, 50, 255]);
@@ -1561,7 +1561,7 @@ fn reload_can_finish_a_space_transition_and_disable_motion() {
 fn space_zoom_scales_the_frame_without_reflowing_the_client() {
     use std::os::unix::fs::FileExt;
     let home = Home::new();
-    home.config("compositor.animations.enabled = false\nbar.command = []");
+    home.config_with_font("compositor.animations.enabled = false\nbar.command = []");
     let info = home.run(&["open", "work", "--size", "1280x720"]);
     let peer = Viewer::connect(&info);
     assert_eq!(peer.receive().0, json!({"Hello":1}));
@@ -1626,7 +1626,9 @@ fn space_zoom_scales_the_frame_without_reflowing_the_client() {
 fn tty_space_transition_keeps_other_tabs_windows_and_viewer_alive() {
     let home = Home::new();
     // Hold the first few frames near one cell, even on a slow debug build.
-    home.config("compositor.animations.space_ms = 30000\ncompositor.animations.tab_ms = 0");
+    home.config_with_font(
+        "compositor.animations.space_ms = 30000\ncompositor.animations.tab_ms = 0",
+    );
     let info = home.run(&["open", "work", "--size", "1280x720"]);
     let peer = Viewer::connect(&info);
     assert_eq!(peer.receive().0, json!({"Hello":1}));
@@ -1661,7 +1663,7 @@ fn tty_space_transition_keeps_other_tabs_windows_and_viewer_alive() {
                     .any(|pixel| pixel[..3] == [0, 0, 0])
             );
             assert_eq!(home.run(&["workspace", "snapshot"])["mode"], "space");
-            home.config("compositor.animations.enabled = false");
+            home.config_with_font("compositor.animations.enabled = false");
             home.run(&["reload"]);
             assert_eq!(peer.receive().0, json!("ReloadPointer"));
             shortcut(65);
@@ -1794,7 +1796,7 @@ fn closing_a_tab_keeps_its_shared_shell_alive() {
 fn snapshot_selection_and_management_are_separate() {
     use std::os::unix::fs::FileExt;
     let home = Home::new();
-    home.config("compositor.animations.enabled = false\nbar.command = []");
+    home.config_with_font("compositor.animations.enabled = false\nbar.command = []");
     let peer = Viewer::connect(&home.run(&["open", "work"]));
     assert_eq!(peer.receive().0, json!({"Hello":1}));
     peer.send(json!({"Resize":{"width":800,"height":480,"scale":1.0}}));
@@ -1941,7 +1943,7 @@ fn vi_mode_searches_history_and_yanks_without_typing_into_the_shell() {
 fn dragging_the_snapshot_title_translates_only_the_copy_and_keeps_its_tab() {
     use std::os::unix::fs::FileExt;
     let home = Home::new();
-    home.config("compositor.animations.enabled = false\nbar.command = []");
+    home.config_with_font("compositor.animations.enabled = false\nbar.command = []");
     let peer = Viewer::connect(&home.run(&["open", "work"]));
     assert_eq!(peer.receive().0, json!({"Hello":1}));
     peer.send(json!({"Resize":{"width":800,"height":480,"scale":1.0}}));

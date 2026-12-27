@@ -1,4 +1,8 @@
-use std::{env, fs, io::ErrorKind, path::PathBuf};
+use std::{
+    env, fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result};
 use toml::{Table, Value};
@@ -47,15 +51,10 @@ impl Config {
                 .validate()
                 .with_context(|| format!("invalid config {}", path.display()))?;
             if let Some(image) = &mut config.theme.background_image {
-                *image = if let Ok(rest) = image.strip_prefix("~") {
-                    dirs::home_dir()
-                        .context("resolve wallpaper home directory")?
-                        .join(rest)
-                } else {
-                    path.parent()
-                        .context("resolve config directory")?
-                        .join(&*image)
-                };
+                *image = resolve_path(image, &path, "resolve wallpaper home directory")?;
+            }
+            if let Some(font) = &mut config.font.path {
+                *font = resolve_path(font, &path, "resolve font home directory")?;
             }
             return Ok(config);
         }
@@ -77,6 +76,13 @@ impl Config {
             anyhow::ensure!(
                 (0.0..=1.0).contains(&opacity),
                 "theme.pane_opacity must be between 0.0 and 1.0"
+            );
+        }
+        if let Some(path) = &self.font.path {
+            anyhow::ensure!(!path.as_os_str().is_empty(), "font.path cannot be empty");
+            anyhow::ensure!(
+                !path.to_string_lossy().contains('\0'),
+                "font.path cannot contain a NUL character"
             );
         }
         // Keep font sizes representable in session checkpoints.
@@ -127,6 +133,17 @@ impl Config {
             );
         }
         Ok(())
+    }
+}
+
+fn resolve_path(value: &Path, config: &Path, home_error: &'static str) -> Result<PathBuf> {
+    if let Ok(rest) = value.strip_prefix("~") {
+        Ok(dirs::home_dir().context(home_error)?.join(rest))
+    } else {
+        Ok(config
+            .parent()
+            .context("resolve config directory")?
+            .join(value))
     }
 }
 
@@ -206,6 +223,25 @@ mod tests {
     }
 
     #[test]
+    fn font_path_resolves_relative_to_config_and_home() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(CONFIG_FILE);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let load = || Config::load_from([root.path().to_owned()]);
+        assert_eq!(load().unwrap().font.path, None);
+        fs::write(&path, "[font]\npath = 'fonts/Mono.ttf'").unwrap();
+        assert_eq!(
+            load().unwrap().font.path,
+            Some(path.parent().unwrap().join("fonts/Mono.ttf"))
+        );
+        fs::write(&path, "[font]\npath = '~/fonts/Mono.ttf'").unwrap();
+        assert_eq!(
+            load().unwrap().font.path,
+            Some(dirs::home_dir().unwrap().join("fonts/Mono.ttf"))
+        );
+    }
+
+    #[test]
     fn invalid_config_reports_its_path_instead_of_falling_back() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join(CONFIG_FILE);
@@ -214,6 +250,8 @@ mod tests {
             "[font",
             "font.size = false",
             r#"keyboard.layout = "fr\u0000""#,
+            "font.path = ''",
+            r#"font.path = "a\u0000b""#,
         ] {
             fs::write(&path, contents).unwrap();
             let error = Config::load_from([root.path().to_owned()]).unwrap_err();

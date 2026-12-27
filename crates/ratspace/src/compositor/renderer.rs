@@ -14,6 +14,8 @@ use ratatui_smithay::RatatuiSmithay;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::utils::Rectangle;
 
+use std::path::PathBuf;
+
 use crate::{
     config::{Config, StatusColors, UiThemeConfig},
     multiplexer::{Multiplexer, MultiplexerAction, Pane, PaneId},
@@ -245,6 +247,7 @@ pub(super) struct TerminalRenderer {
     pub(super) toasts: Option<toast::Toasts>,
     splash_renderer: Option<RatatuiSmithay>,
     font_family: String,
+    font_path: Option<PathBuf>,
     tab_cache: Option<TabCache>,
     tab_width: usize,
     tab_hits: Vec<(usize, u16, u16)>,
@@ -277,11 +280,12 @@ impl TerminalRenderer {
     }
 
     pub(super) fn snapshot_name_renderer(&self) -> Result<RatatuiSmithay> {
-        RatatuiSmithay::new(
+        RatatuiSmithay::new_with_font_path(
             1,
             1,
             self.bar_font_size.clamp(12., 16.),
             &self.font_family,
+            self.font_path.as_deref(),
             self.palette.foreground_rgb(),
             self.ui.space_background,
         )
@@ -299,11 +303,12 @@ impl TerminalRenderer {
         step: u8,
         star_tick: u8,
     ) -> Result<()> {
-        let mut renderer = RatatuiSmithay::new(
+        let mut renderer = RatatuiSmithay::new_with_font_path(
             width,
             height,
             self.font_size,
             &self.font_family,
+            self.font_path.as_deref(),
             self.palette.foreground_rgb(),
             self.ui.space_background,
         )?;
@@ -582,20 +587,22 @@ impl TerminalRenderer {
         let palette = Palette::new(theme)?;
         let ui = UiPalette::new(theme)?;
         let bar_palette = BarPalette::new(&theme.bar)?;
-        let mut renderer = RatatuiSmithay::new(
+        let mut renderer = RatatuiSmithay::new_with_font_path(
             width,
             height,
             font.size,
             &font.family,
+            font.path.as_deref(),
             palette.foreground_rgb(),
             palette.background_rgb(),
         )?;
         renderer.set_bottom_margin_color(palette.background_rgb());
-        let tab_renderer = RatatuiSmithay::new(
+        let tab_renderer = RatatuiSmithay::new_with_font_path(
             width,
             height,
             bar.font_size.unwrap_or(font.size),
             &font.family,
+            font.path.as_deref(),
             palette.foreground_rgb(),
             palette.background_rgb(),
         )
@@ -610,6 +617,7 @@ impl TerminalRenderer {
             toasts: None,
             splash_renderer: None,
             font_family: font.family.clone(),
+            font_path: font.path.clone(),
             tab_cache: None,
             tab_width: 0,
             tab_hits: Vec::new(),
@@ -674,6 +682,7 @@ impl TerminalRenderer {
         Ok(self.default_font_size == config.font.size
             && self.bar_font_size == config.bar.font_size.unwrap_or(config.font.size)
             && self.font_family == config.font.family
+            && self.font_path == config.font.path
             && self.status_colors == config.bar.status_colors
             && self.pane_style == style
             && self.palette == Palette::new(&config.theme)?
@@ -694,6 +703,7 @@ impl TerminalRenderer {
         crate::api::server::Frame::Terminal {
             cells,
             font: self.font_family.clone(),
+            font_path: self.font_path.clone(),
             size: (size * pane.font_scale).clamp(6.0, 96.0),
             fg: self.palette.foreground_rgb(),
             bg: self.palette.background_rgb(),

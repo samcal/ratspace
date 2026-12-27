@@ -26,6 +26,7 @@ fn main() -> anyhow::Result<()> {
 ```
 
 Use `pixels()` to access the live buffer or `snapshot()` to keep a copy of
-the current frame.
+the current frame. `new_with_font_path()` registers a specific font file under
+the configured family for deterministic metrics across systems.
 
 Licensed under MIT or Apache-2.0, at your option.

@@ -24,11 +24,12 @@ impl NotificationPreview {
     fn with_config(config: Config) -> anyhow::Result<Self> {
         let palette = Palette::new(&config.theme)?;
         let background = palette.background_rgb();
-        let mut renderer = RatatuiSmithay::new(
+        let mut renderer = RatatuiSmithay::new_with_font_path(
             1,
             1,
             config.font.size,
-            config.font.family,
+            config.font.family.clone(),
+            config.font.path.as_deref(),
             palette.foreground_rgb(),
             background,
         )?;

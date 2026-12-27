@@ -1,8 +1,9 @@
 mod markers;
 
-use std::{borrow::Cow, collections::VecDeque};
+use std::{borrow::Cow, collections::VecDeque, fs, path::Path};
 
 use anyhow::{Context, Result, anyhow};
+use parley::fontique::{Blob, FontInfoOverride};
 use parley::{
     Alignment, AlignmentOptions, FontContext, FontFamilyName, FontStyle, FontWeight, GenericFamily,
     Layout, LayoutContext, LineHeight, PositionedLayoutItem, StyleProperty,
@@ -93,7 +94,11 @@ pub(super) struct FontRenderer {
 
 impl FontRenderer {
     /// Creates a font renderer and measures one terminal cell.
-    pub(super) fn new(font_size: f32, font_family: impl Into<String>) -> Result<Self> {
+    pub(super) fn new(
+        font_size: f32,
+        font_family: impl Into<String>,
+        font_path: Option<&Path>,
+    ) -> Result<Self> {
         if !font_size.is_finite() || font_size <= 0.0 {
             return Err(anyhow!("font size must be a positive finite number"));
         }
@@ -105,6 +110,22 @@ impl FontRenderer {
             FontFamilyName::Generic(GenericFamily::Monospace),
         ];
         let mut font_context = FontContext::new();
+        if let Some(path) = font_path {
+            let bytes = fs::read(path).with_context(|| format!("read font {}", path.display()))?;
+            let registered = font_context.collection.register_fonts(
+                Blob::from(bytes),
+                Some(FontInfoOverride {
+                    family_name: Some(&font_family),
+                    ..Default::default()
+                }),
+            );
+            if registered.is_empty() {
+                return Err(anyhow!(
+                    "font file {} contains no usable fonts",
+                    path.display()
+                ));
+            }
+        }
         let mut layout_context = LayoutContext::new();
         let metrics = Self::shape_layout(
             &mut layout_context,
@@ -441,7 +462,37 @@ impl FontRenderer {
 
 #[cfg(test)]
 mod tests {
-    use super::GlyphMask;
+    use super::{FontRenderer, GlyphMask};
+    use std::path::Path;
+
+    #[test]
+    fn bundled_font_loads_and_measures_repeatably() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/DejaVuSansMono.ttf");
+        let first = FontRenderer::new(16.0, "DejaVu Sans Mono", Some(&path)).unwrap();
+        let second = FontRenderer::new(16.0, "DejaVu Sans Mono", Some(&path)).unwrap();
+        assert_eq!(
+            (first.cell_width(), first.cell_height()),
+            (second.cell_width(), second.cell_height())
+        );
+        assert!(first.cell_width() > 0 && first.cell_height() > 0);
+    }
+
+    #[test]
+    fn font_file_errors_include_the_path() {
+        let missing = Path::new("/missing/ratspace-test-font.ttf");
+        let error = FontRenderer::new(16.0, "DejaVu Sans Mono", Some(missing))
+            .err()
+            .unwrap();
+        assert!(format!("{error:#}").contains("read font"));
+        assert!(format!("{error:#}").contains(missing.to_str().unwrap()));
+
+        let invalid = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let error = FontRenderer::new(16.0, "DejaVu Sans Mono", Some(&invalid))
+            .err()
+            .unwrap();
+        assert!(format!("{error:#}").contains("no usable fonts"));
+    }
 
     #[test]
     fn marker_is_centered_on_the_stroke_without_erasing_it() {

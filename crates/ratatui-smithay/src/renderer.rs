@@ -1,4 +1,4 @@
-use std::sync::OnceLock;
+use std::{path::Path, sync::OnceLock};
 
 use anyhow::{Context, Result, anyhow};
 use ratatui::{
@@ -44,9 +44,30 @@ impl RatatuiSmithay {
         default_foreground: [u8; 3],
         default_background: [u8; 3],
     ) -> Result<Self> {
+        Self::new_with_font_path(
+            width,
+            height,
+            font_size,
+            font_family,
+            None,
+            default_foreground,
+            default_background,
+        )
+    }
+
+    /// Creates a renderer using an optional font file for the configured family.
+    pub fn new_with_font_path(
+        width: i32,
+        height: i32,
+        font_size: f32,
+        font_family: impl Into<String>,
+        font_path: Option<&Path>,
+        default_foreground: [u8; 3],
+        default_background: [u8; 3],
+    ) -> Result<Self> {
         let width = width.max(1);
         let height = height.max(1);
-        let font = FontRenderer::new(font_size, font_family)?;
+        let font = FontRenderer::new(font_size, font_family, font_path)?;
 
         Ok(Self {
             width,

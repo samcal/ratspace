@@ -222,11 +222,12 @@ impl TerminalRenderer {
         let raster = match self.pane_fonts.cache.entry(id) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => e.insert(Raster {
-                renderer: RatatuiSmithay::new(
+                renderer: RatatuiSmithay::new_with_font_path(
                     1,
                     1,
                     font,
                     &self.font_family,
+                    self.font_path.as_deref(),
                     self.palette.foreground_rgb(),
                     self.palette.background_rgb(),
                 )?,

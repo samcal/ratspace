@@ -76,11 +76,12 @@ impl TerminalRenderer {
             .as_ref()
             .is_none_or(|t| t.font_size != font_size)
         {
-            let mut renderer = RatatuiSmithay::new(
+            let mut renderer = RatatuiSmithay::new_with_font_path(
                 1,
                 1,
                 f32::from(font_size),
                 &self.font_family,
+                self.font_path.as_deref(),
                 self.palette.foreground_rgb(),
                 self.palette.background_rgb(),
             )?;

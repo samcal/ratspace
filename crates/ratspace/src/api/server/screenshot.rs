@@ -2,12 +2,14 @@
 use anyhow::{Context, Result, ensure};
 use ratatui::buffer::Buffer;
 use serde_json::Value;
+use std::path::PathBuf;
 
 pub(crate) enum Frame {
     Window(image::RgbaImage),
     Terminal {
         cells: Buffer,
         font: String,
+        font_path: Option<PathBuf>,
         size: f32,
         fg: [u8; 3],
         bg: [u8; 3],
@@ -16,17 +18,26 @@ pub(crate) enum Frame {
 
 impl Frame {
     pub(super) fn image(self) -> Result<image::RgbaImage> {
-        let (cells, font, size, fg, bg) = match self {
+        let (cells, font, font_path, size, fg, bg) = match self {
             Self::Window(image) => return Ok(image),
             Self::Terminal {
                 cells,
                 font,
+                font_path,
                 size,
                 fg,
                 bg,
-            } => (cells, font, size, fg, bg),
+            } => (cells, font, font_path, size, fg, bg),
         };
-        let mut renderer = ratatui_smithay::RatatuiSmithay::new(1, 1, size, font, fg, bg)?;
+        let mut renderer = ratatui_smithay::RatatuiSmithay::new_with_font_path(
+            1,
+            1,
+            size,
+            font,
+            font_path.as_deref(),
+            fg,
+            bg,
+        )?;
         let (w, h) = renderer.cell_pixel_size();
         let width = w * usize::from(cells.area.width);
         let height = h * usize::from(cells.area.height);

@@ -146,6 +146,7 @@ fn connection_notifications_skip_unchanged_links() {
 #[test]
 fn desktop_notifications_survive_closed_component_and_deliver_actions() {
     let home = Home::new();
+    home.config_with_font("");
     let Some((_bus, conn)) = bus(&home) else {
         return;
     };

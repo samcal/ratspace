@@ -1,6 +1,7 @@
 [font]
 family = "JetBrainsMono Nerd Font Mono"
 size = 32.0
+# path = "assets/fonts/DejaVuSansMono.ttf" # optional font file for this family
 
 [keyboard]
 # layout = "fr" # XKB layout, e.g. "de" or "us(dvorak)"

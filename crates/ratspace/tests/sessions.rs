@@ -22,6 +22,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+const TEST_FONT: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/fonts/DejaVuSansMono.ttf"
+);
+
 struct Home(tempfile::TempDir);
 
 impl Home {
@@ -330,6 +335,13 @@ impl Home {
         let dir = self.0.path().join("ratspace");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("ratspace.toml"), toml).unwrap();
+    }
+
+    fn config_with_font(&self, toml: &str) {
+        let path = TEST_FONT.replace('\\', "\\\\").replace('"', "\\\"");
+        self.config(&format!(
+            "font.family = \"DejaVu Sans Mono\"\nfont.path = \"{path}\"\n{toml}"
+        ));
     }
 }
 
