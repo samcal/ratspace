@@ -296,6 +296,10 @@ impl State {
         let stride_x = f64::from(group_width) + 16.0;
         let stride_y = f64::from(group_height) + 8.0;
         // Keep the stacking order established by space clicks across layout refreshes.
+        // `WlSurface` contains interior-mutable Wayland state, but `Target`'s hash and
+        // equality depend only on stable object identity (PaneId/ObjectId), and these
+        // keys are never mutated while held in this short-lived map.
+        #[allow(clippy::mutable_key_type)]
         let order: rustc_hash::FxHashMap<_, _> = self
             .space
             .items
