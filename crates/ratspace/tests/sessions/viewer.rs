@@ -11,7 +11,10 @@ use std::{
     fs::File,
     io::{IoSliceMut, Read, Write},
     mem::MaybeUninit,
-    os::unix::{fs::PermissionsExt, net::UnixStream},
+    os::unix::{
+        fs::{FileExt, PermissionsExt},
+        net::UnixStream,
+    },
     path::Path,
     time::Duration,
 };
@@ -1640,27 +1643,38 @@ fn tty_space_transition_keeps_other_tabs_windows_and_viewer_alive() {
     };
     shortcut(28); // T
     until(|| home.run(&["tab", "list"])[1]["focused"] == true);
-    client::exercise_with_buffer(
+    // Pick a color absent from the theme, starfield and UI chrome.
+    const SENTINEL: [u8; 3] = [0xfe, 0x01, 0xfe];
+    client::exercise_with_color_buffer(
         UnixStream::connect(info["wayland_display"].as_str().unwrap()).unwrap(),
         (3200, 2000),
+        SENTINEL,
         |_| {
             shortcut(10); // 1
             until(|| home.run(&["tab", "list"])[0]["focused"] == true);
             shortcut(65); // Space
-            peer.send(json!("Ready"));
-            assert!(peer.receive().0["Frame"].is_object());
-            // The other tab's black window should still draw at the center.
-            use std::os::unix::fs::FileExt;
-            let mut pixels = vec![0; 1280 * 4 * 48];
-            frame.read_exact_at(&mut pixels, 1280 * 4 * 336).unwrap();
-            assert!(
-                pixels
+            until(|| home.run(&["workspace", "snapshot"])["mode"] == "space");
+            let mut pixels = vec![0; 1280 * 720 * 4];
+            let mut seen = false;
+            for _ in 0..120 {
+                peer.send(json!("Ready"));
+                let (message, _) = peer.receive();
+                assert!(message["Frame"].is_object());
+                frame.read_exact_at(&mut pixels, 0).unwrap();
+                if pixels
                     .as_chunks::<4>()
                     .0
                     .iter()
-                    .any(|pixel| pixel[..3] == [0, 0, 0])
+                    .any(|pixel| pixel[..3] == SENTINEL)
+                {
+                    seen = true;
+                    break;
+                }
+            }
+            assert!(
+                seen,
+                "other tab's window disappeared during the Space transition"
             );
-            assert_eq!(home.run(&["workspace", "snapshot"])["mode"], "space");
             home.config("compositor.animations.enabled = false");
             home.run(&["reload"]);
             assert_eq!(peer.receive().0, json!("ReloadPointer"));

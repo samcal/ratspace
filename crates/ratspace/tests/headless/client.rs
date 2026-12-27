@@ -115,7 +115,20 @@ pub(super) fn exercise_with_buffer(
     (width, height): (i32, i32),
     inspect: impl FnOnce(&mut dyn FnMut() -> (i32, i32)),
 ) -> Vec<u32> {
-    exercise_client(socket, (width, height), false, |roundtrip| {
+    exercise_client(socket, (width, height), false, None, |roundtrip| {
+        inspect(&mut || roundtrip(false).window_size)
+    })
+    .keys
+}
+
+#[allow(dead_code)]
+pub(super) fn exercise_with_color_buffer(
+    socket: UnixStream,
+    (width, height): (i32, i32),
+    rgb: [u8; 3],
+    inspect: impl FnOnce(&mut dyn FnMut() -> (i32, i32)),
+) -> Vec<u32> {
+    exercise_client(socket, (width, height), false, Some(rgb), |roundtrip| {
         inspect(&mut || roundtrip(false).window_size)
     })
     .keys
@@ -126,7 +139,7 @@ pub(super) fn exercise_paste(
     socket: UnixStream,
     inspect: impl FnOnce(&mut dyn FnMut() -> usize),
 ) -> Vec<UnixStream> {
-    let client = exercise_client(socket, (64, 64), true, |roundtrip| {
+    let client = exercise_client(socket, (64, 64), true, None, |roundtrip| {
         inspect(&mut || roundtrip(false).pastes)
     });
     // Both the transfer and the user's next paste must release Ctrl and V.
@@ -139,7 +152,7 @@ pub(super) fn exercise_frames(
     socket: UnixStream,
     inspect: impl FnOnce(&mut dyn FnMut(bool) -> u32),
 ) {
-    exercise_client(socket, (64, 64), false, |roundtrip| {
+    exercise_client(socket, (64, 64), false, None, |roundtrip| {
         inspect(&mut |request| roundtrip(request).frames)
     });
 }
@@ -154,6 +167,7 @@ fn exercise_client(
     socket: UnixStream,
     (width, height): (i32, i32),
     clipboard: bool,
+    fill: Option<[u8; 3]>,
     inspect: impl FnOnce(&mut dyn FnMut(bool) -> Progress),
 ) -> Client {
     let connection = Connection::from_socket(socket).unwrap();
@@ -185,7 +199,22 @@ fn exercise_client(
     let file = tempfile::tempfile().unwrap();
     let bytes = width * height * 4;
     file.set_len(bytes as u64).unwrap();
-    std::os::unix::fs::FileExt::write_all_at(&file, &[3, 17, 222, 0], 0).unwrap();
+    if let Some([red, green, blue]) = fill {
+        let pixel = [blue, green, red, 0];
+        let mut chunk = vec![0; 1 << 16];
+        for bytes in chunk.as_chunks_mut::<4>().0 {
+            *bytes = pixel;
+        }
+        let mut offset = 0;
+        while offset < bytes {
+            let len = (bytes - offset).min(chunk.len() as i32);
+            std::os::unix::fs::FileExt::write_all_at(&file, &chunk[..len as usize], offset as u64)
+                .unwrap();
+            offset += len;
+        }
+    } else {
+        std::os::unix::fs::FileExt::write_all_at(&file, &[3, 17, 222, 0], 0).unwrap();
+    }
     let pool = shm.create_pool(file.as_fd(), bytes, &handle, ());
     let buffer = pool.create_buffer(
         0,
