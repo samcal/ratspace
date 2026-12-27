@@ -1,7 +1,7 @@
 //! Layout is shared by the scene and hit testing, including during camera motion.
 use super::super::{Animation, BarPosition, State, space::Target};
 use crate::{
-    compositor::renderer::toast::{Group, PULSE_HEIGHT, PULSE_WIDTH, pulse_frame},
+    compositor::renderer::toast::{Group, HitRect, PULSE_HEIGHT, PULSE_WIDTH, pulse_frame},
     multiplexer::PaneId,
 };
 
@@ -78,6 +78,50 @@ impl State {
         self.inbox.click(revision, right);
         self.notifications_changed();
         true
+    }
+
+    pub(in crate::compositor::state) fn notification_overlay_geometry(&self) -> serde_json::Value {
+        let banners = self
+            .inbox
+            .banners()
+            .map(|(message, _)| (message.revision, message.id, message.pane.clone()))
+            .collect::<Vec<_>>();
+        let scale = self
+            .output
+            .as_ref()
+            .map_or(1.0, |output| output.current_scale().fractional_scale());
+        let (width, height) = self.output_size;
+        let mut hits = Vec::new();
+        for overlay in self.notification_overlays() {
+            for hit in overlay.group.hit_rects() {
+                let Some((_, id, pane)) = banners
+                    .iter()
+                    .find(|(revision, _, _)| *revision == hit.revision)
+                else {
+                    continue;
+                };
+                let hit = absolute_hit(overlay.rect, hit);
+                hits.push(serde_json::json!({
+                    "id": id,
+                    "revision": hit.revision,
+                    "pane": pane,
+                    "rect": {
+                        "x": hit.x,
+                        "y": hit.y,
+                        "width": hit.width,
+                        "height": hit.height,
+                    }
+                }));
+            }
+        }
+        serde_json::json!({
+            "output": {
+                "width": width,
+                "height": height,
+                "scale": scale,
+            },
+            "hits": hits,
+        })
     }
 
     fn banner_progress(&self, start: Instant, now: Instant) -> f32 {
@@ -193,6 +237,14 @@ impl State {
     }
 }
 
+fn absolute_hit(origin: Bounds, hit: HitRect) -> HitRect {
+    HitRect {
+        x: origin.loc.x + hit.x,
+        y: origin.loc.y + hit.y,
+        ..hit
+    }
+}
+
 // Prefer the space below the pane. If no side fits, stack at the configured corner.
 fn place(
     screen: Bounds,
@@ -248,6 +300,28 @@ fn place(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn translates_local_hit_rects_into_output_space() {
+        let origin = Bounds::new((300, 40).into(), (480, 140).into());
+        let local = HitRect {
+            revision: 7,
+            x: 16,
+            y: 35,
+            width: 464,
+            height: 35,
+        };
+        assert_eq!(
+            absolute_hit(origin, local),
+            HitRect {
+                revision: 7,
+                x: 316,
+                y: 75,
+                width: 464,
+                height: 35,
+            }
+        );
+    }
+
     #[test]
     fn follows_the_source_without_covering_it_or_other_messages() {
         let screen = Bounds::new((12, 36).into(), (760, 420).into());

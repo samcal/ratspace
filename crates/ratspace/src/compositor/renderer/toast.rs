@@ -32,6 +32,15 @@ pub(in crate::compositor) struct Toasts {
     pub groups: Vec<Group>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::compositor) struct HitRect {
+    pub revision: u64,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
 pub(in crate::compositor) struct Group {
     pub pane: Option<PaneId>,
     pub start: Instant,
@@ -47,15 +56,54 @@ pub(in crate::compositor) struct Group {
 
 impl Group {
     pub fn hit(&self, x: i32, y: i32) -> Option<u64> {
-        let row_height = self.size.1 / self.ink.len() as i32;
-        if !self.ink.get((y / row_height) as usize)?.contains(&x) {
-            return None;
-        }
-        self.targets
-            .iter()
-            .find(|(end, _)| y < *end)
-            .map(|&(_, id)| id)
+        hit_point(&self.hit_rects(), x, y)
     }
+
+    pub(in crate::compositor) fn hit_rects(&self) -> Vec<HitRect> {
+        hit_rects(self.size, &self.ink, &self.targets)
+    }
+}
+
+fn hit_rects(
+    size: (i32, i32),
+    ink: &[std::ops::Range<i32>],
+    targets: &[(i32, u64)],
+) -> Vec<HitRect> {
+    let rows = ink.len() as i32;
+    if rows == 0 || size.1 <= 0 {
+        return Vec::new();
+    }
+    let row_height = size.1 / rows;
+    if row_height <= 0 {
+        return Vec::new();
+    }
+    let mut rects = Vec::new();
+    for (row, range) in ink.iter().enumerate() {
+        if range.is_empty() {
+            continue;
+        }
+        let y = row as i32 * row_height;
+        let Some((_, revision)) = targets.iter().find(|(end, _)| y < *end) else {
+            continue;
+        };
+        rects.push(HitRect {
+            revision: *revision,
+            x: range.start,
+            y,
+            width: range.end - range.start,
+            height: row_height,
+        });
+    }
+    rects
+}
+
+fn hit_point(rects: &[HitRect], x: i32, y: i32) -> Option<u64> {
+    rects
+        .iter()
+        .find(|rect| {
+            x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height
+        })
+        .map(|rect| rect.revision)
 }
 
 impl TerminalRenderer {
@@ -412,6 +460,42 @@ mod tests {
     use crate::{config::Config, notifications::Incoming};
 
     #[test]
+    fn hit_rects_skip_blank_rows_and_match_hit_testing() {
+        let size = (100, 40);
+        let ink = vec![0..0, 10..50, 0..0, 40..90];
+        let targets = vec![(20, 11), (40, 22)];
+        let rects = hit_rects(size, &ink, &targets);
+        assert_eq!(
+            rects,
+            vec![
+                HitRect {
+                    revision: 11,
+                    x: 10,
+                    y: 10,
+                    width: 40,
+                    height: 10,
+                },
+                HitRect {
+                    revision: 22,
+                    x: 40,
+                    y: 30,
+                    width: 50,
+                    height: 10,
+                },
+            ]
+        );
+        assert_eq!(hit_point(&rects, 15, 12), Some(11));
+        assert_eq!(hit_point(&rects, 45, 35), Some(22));
+        assert_eq!(hit_point(&rects, 5, 12), None);
+        assert_eq!(hit_point(&rects, 15, 5), None);
+        assert_eq!(hit_point(&rects, 15, 25), None);
+        assert_eq!(hit_point(&rects, 89, 35), Some(22));
+        assert_eq!(hit_point(&rects, 90, 35), None);
+        assert!(hit_rects(size, &[], &targets).is_empty());
+        assert!(hit_rects((100, 0), &ink, &targets).is_empty());
+    }
+
+    #[test]
     fn wraps_titles_and_marks_incomplete_bodies() {
         let msg = Notification {
             app: "Chat".into(),
@@ -519,5 +603,19 @@ mod tests {
         assert!(ink[1].contains(&15));
         assert!(ink[2].contains(&95));
         assert!(!ink[2].contains(&420));
+        let size = (
+            i32::from(buf.area.width) * 10,
+            i32::from(buf.area.height) * 10,
+        );
+        let targets = targets
+            .iter()
+            .map(|&(row, id)| (i32::from(row) * 10, id))
+            .collect::<Vec<_>>();
+        let rects = hit_rects(size, &ink, &targets);
+        assert_eq!(rects[0].revision, 3);
+        for rect in rects {
+            let center = (rect.x + rect.width / 2, rect.y + rect.height / 2);
+            assert_eq!(hit_point(&[rect], center.0, center.1), Some(rect.revision));
+        }
     }
 }

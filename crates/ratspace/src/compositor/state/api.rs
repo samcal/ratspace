@@ -365,6 +365,7 @@ impl State {
                 {"method":"notification.settings","description":"Get current desktop banner settings"},
                 {"method":"notification.configure","description":"Save and apply desktop banner settings"},
                 {"method":"notification.list","description":"List desktop notifications, newest first"},
+                {"method":"notification.overlay","description":"Inspect visible notification hit geometry"},
                 {"method":"notification.dismiss","description":"Dismiss a desktop notification by id and revision"},
                 {"method":"notification.invoke","description":"Invoke an action by id, revision and zero-based action index"},
                 {"method":"timeline.list","description":"Read recent events, optionally filtered by pane"},
@@ -487,6 +488,7 @@ impl State {
             "notification.list" | "notification.dismiss" | "notification.invoke" => {
                 self.notification_request(request)
             }
+            "notification.overlay" => Ok(self.notification_overlay_geometry()),
             "timeline.list" => Ok(self.api.timeline.list(request.selector()?)),
             "component.list" => Ok(json!(crate::components::Builtin::catalog())),
             "component.get" => self.api_get_component(request),

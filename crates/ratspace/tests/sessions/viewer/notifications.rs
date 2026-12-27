@@ -82,6 +82,42 @@ fn list(info: &Value) -> Value {
         .0
 }
 
+fn overlay(info: &Value) -> Value {
+    let socket = UnixStream::connect(info["socket"].as_str().unwrap()).unwrap();
+    ratspace_component::workspace::request(socket, "notification.overlay", &json!({}))
+        .unwrap()
+        .0
+}
+
+fn right_click_notification(info: &Value, viewer: &Viewer, id: u32, time: u64) {
+    let mut point = None;
+    until(|| {
+        let geometry = overlay(info);
+        let output = &geometry["output"];
+        let width = output["width"].as_f64().unwrap();
+        let height = output["height"].as_f64().unwrap();
+        point = geometry["hits"].as_array().and_then(|hits| {
+            hits.iter()
+                .find(|hit| hit["id"].as_u64() == Some(u64::from(id)))
+                .map(|hit| {
+                    let rect = &hit["rect"];
+                    let x = (rect["x"].as_f64().unwrap() + rect["width"].as_f64().unwrap() / 2.0)
+                        / width;
+                    let y = (rect["y"].as_f64().unwrap() + rect["height"].as_f64().unwrap() / 2.0)
+                        / height;
+                    [x, y]
+                })
+        });
+        point.is_some()
+    });
+    viewer.send(json!({"Pointer":{"Motion":{"time":time,"data":point.unwrap()}}}));
+    for pressed in [true, false] {
+        viewer.send(
+            json!({"Pointer":{"Button":{"time":time + 1,"data":{"code":273,"pressed":pressed}}}}),
+        );
+    }
+}
+
 #[test]
 fn pinning_tracks_the_pane_and_only_reports_changes() {
     let home = Home::new();
@@ -233,10 +269,7 @@ fn desktop_notifications_survive_closed_component_and_deliver_actions() {
     assert!(viewer.receive().0["Frame"].is_object());
     viewer.send(json!("Ready"));
     let banner = notify(&proxy, 0, "Overlay", -1);
-    viewer.send(json!({"Pointer":{"Motion":{"time":1,"data":[0.44,0.16]}}}));
-    for pressed in [true, false] {
-        viewer.send(json!({"Pointer":{"Button":{"time":2,"data":{"code":273,"pressed":pressed}}}}));
-    }
+    right_click_notification(&info, &viewer, banner, 1);
     assert_eq!(
         signal().body().deserialize::<(u32, u32)>().unwrap(),
         (banner, 2)
@@ -250,10 +283,7 @@ fn desktop_notifications_survive_closed_component_and_deliver_actions() {
     })).unwrap();
     let older = notify(&proxy, 0, "Lower in the stack", -1);
     let newest = notify(&proxy, 0, "Newest", -1);
-    viewer.send(json!({"Pointer":{"Motion":{"time":3,"data":[0.19,0.84]}}}));
-    for pressed in [true, false] {
-        viewer.send(json!({"Pointer":{"Button":{"time":4,"data":{"code":273,"pressed":pressed}}}}));
-    }
+    right_click_notification(&info, &viewer, older, 3);
     assert_eq!(
         signal().body().deserialize::<(u32, u32)>().unwrap(),
         (older, 2)
