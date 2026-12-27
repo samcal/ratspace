@@ -1,5 +1,5 @@
 //! Exercise recovery in fresh hosts, including the loss of the runtime directory.
-use super::{Home, until};
+use super::{Home, process_fixture, until};
 use serde_json::{Value, json};
 use smithay::reexports::rustix::process::{Pid, Signal, kill_process};
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
@@ -220,11 +220,14 @@ fn recognizes_active_agents_without_storing_their_original_arguments() {
     fs::create_dir_all(&log_dir).unwrap();
     let log = log_dir.join(format!("rollout-2026-03-16-{id}.jsonl"));
     fs::write(&log, "private conversation").unwrap();
-    std::os::unix::fs::symlink("/bin/sleep", home.0.path().join("codex")).unwrap();
+    process_fixture::link(&std::env::current_exe().unwrap(), home.0.path(), "codex");
     home.run(&["open", "work"]);
     home.send(
         "pane-1",
-        &format!("exec 3<{}; exec ./codex 60", log.display()),
+        &format!(
+            "exec 3<{}; export RATSPACE_TEST_PROCESS_SECONDS=60; exec ./codex --exact process_fixture::helper",
+            log.display()
+        ),
     );
     let pid = home.run(&["pane", "inspect", "pane-1"])["pid"]
         .as_u64()
@@ -234,6 +237,7 @@ fn recognizes_active_agents_without_storing_their_original_arguments() {
     let data = fs::read_to_string(home.checkpoint()).unwrap();
     assert!(!data.contains("private conversation"));
     assert!(!data.contains("exec ./codex"));
+    assert!(!data.contains("RATSPACE_TEST_PROCESS_SECONDS"));
     assert_eq!(
         serde_json::from_str::<Value>(&data).unwrap()["layout"]["panes"][0]["resume"],
         json!(["codex", "resume", id])

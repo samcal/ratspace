@@ -48,8 +48,28 @@ pub(super) struct SessionLog {
     pub path: Result<PathBuf, &'static str>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ProcView<'a> {
+    root: &'a Path,
+    now: SystemTime,
+}
+
+impl<'a> ProcView<'a> {
+    fn new(root: &'a Path, now: SystemTime) -> Self {
+        Self { root, now }
+    }
+
+    fn process(&self, pid: u32) -> PathBuf {
+        self.root.join(pid.to_string())
+    }
+}
+
 pub(super) fn find(pid: u32) -> Option<SessionLog> {
-    let proc = PathBuf::from(format!("/proc/{pid}"));
+    find_in(ProcView::new(Path::new("/proc"), SystemTime::now()), pid)
+}
+
+fn find_in(view: ProcView<'_>, pid: u32) -> Option<SessionLog> {
+    let proc = view.process(pid);
     let name = fs::read_to_string(proc.join("comm")).ok()?;
     let agent = match name.trim() {
         "codex" | "codex-x86_64-un" | "codex-aarch64-u" => Agent::Codex,
@@ -87,9 +107,9 @@ pub(super) fn find(pid: u32) -> Option<SessionLog> {
         if args.first().is_some_and(|s| *s == "app-server") {
             return None;
         }
-        codex::resolve(&proc, &home, &args)
+        codex::resolve(view, &proc, &home, &args)
     } else {
-        claude(&proc, &home, pid).ok_or("Claude Code detected. Waiting for session data.")
+        claude(view, &proc, &home, pid).ok_or("Claude Code detected. Waiting for session data.")
     };
     Some(SessionLog {
         agent,
@@ -115,7 +135,7 @@ fn open_logs(proc: &Path, root: &Path) -> Vec<PathBuf> {
     paths
 }
 
-fn claude(proc: &Path, home: &Path, pid: u32) -> Option<PathBuf> {
+fn claude(view: ProcView<'_>, proc: &Path, home: &Path, pid: u32) -> Option<PathBuf> {
     let root = home.join("projects");
     if let [path] = open_logs(proc, &root).as_slice() {
         return Some(path.clone());
@@ -135,10 +155,10 @@ fn claude(proc: &Path, home: &Path, pid: u32) -> Option<PathBuf> {
             return Some(file);
         }
     }
-    matching_log(&project, &cwd, started(proc)?, 0)
+    matching_log(&project, &cwd, started(view, proc)?, 0)
 }
 
-fn started(proc: &Path) -> Option<SystemTime> {
+fn started(view: ProcView<'_>, proc: &Path) -> Option<SystemTime> {
     let stat = fs::read_to_string(proc.join("stat")).ok()?;
     let ticks = stat
         .rsplit_once(')')?
@@ -147,14 +167,15 @@ fn started(proc: &Path) -> Option<SystemTime> {
         .nth(19)?
         .parse::<u64>()
         .ok()?;
-    let uptime = fs::read_to_string("/proc/uptime")
+    let uptime = fs::read_to_string(view.root.join("uptime"))
         .ok()?
         .split_whitespace()
         .next()?
         .parse::<f64>()
         .ok()?;
     let age = uptime - ticks as f64 / rustix::param::clock_ticks_per_second() as f64;
-    SystemTime::now().checked_sub(Duration::from_secs_f64(age.max(0.) + 1.))
+    view.now
+        .checked_sub(Duration::from_secs_f64(age.max(0.) + 1.))
 }
 
 // Clients may close their log between turns. Only accept an unambiguous,
@@ -222,6 +243,165 @@ mod tests {
         assert_eq!(lookup(), Some(file("a.jsonl")));
         fs::write(file("b.jsonl"), r#"{"cwd":"/work"}"#).unwrap();
         assert_eq!(lookup(), None);
+    }
+
+    fn nul_separated<I, S>(items: I) -> Vec<u8>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<[u8]>,
+    {
+        let mut bytes = Vec::new();
+        for item in items {
+            bytes.extend_from_slice(item.as_ref());
+            bytes.push(0);
+        }
+        bytes
+    }
+
+    fn fake_process(
+        proc_root: &Path,
+        pid: u32,
+        comm: &str,
+        cmdline: &[&str],
+        env: &[(&str, &str)],
+        cwd: &Path,
+        open_log: Option<&Path>,
+    ) -> PathBuf {
+        let proc = proc_root.join(pid.to_string());
+        fs::create_dir_all(proc.join("fd")).unwrap();
+        fs::write(proc.join("comm"), format!("{comm}\n")).unwrap();
+        fs::write(proc.join("cmdline"), nul_separated(cmdline.iter().copied())).unwrap();
+        let environ = env
+            .iter()
+            .map(|(key, value)| format!("{key}={value}"))
+            .collect::<Vec<_>>();
+        fs::write(
+            proc.join("environ"),
+            nul_separated(environ.iter().map(String::as_bytes)),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(cwd, proc.join("cwd")).unwrap();
+        fs::write(
+            proc.join("stat"),
+            format!("123 (codex) S {} 200\n", "0 ".repeat(18)),
+        )
+        .unwrap();
+        fs::create_dir_all(proc_root).unwrap();
+        fs::write(proc_root.join("uptime"), "1000.0 0.0\n").unwrap();
+        if let Some(log) = open_log {
+            std::os::unix::fs::symlink(log, proc.join("fd/3")).unwrap();
+        }
+        proc
+    }
+
+    fn view(proc_root: &Path) -> ProcView<'_> {
+        ProcView {
+            root: proc_root,
+            now: SystemTime::UNIX_EPOCH + Duration::from_secs(5000),
+        }
+    }
+
+    #[test]
+    fn codex_process_uses_open_log_and_does_not_keep_original_arguments() {
+        let tmp = tempfile::tempdir().unwrap();
+        let proc_root = tmp.path().join("proc");
+        let home = tmp.path().join("codex-home");
+        let cwd = tmp.path().join("work");
+        let sessions = home.join("sessions/2026/03/16");
+        fs::create_dir_all(&sessions).unwrap();
+        fs::create_dir_all(&cwd).unwrap();
+        let id = "019414d1-cd86-733d-a8fe-a1e387a05bd0";
+        let log = sessions.join(format!("rollout-2026-03-16-{id}.jsonl"));
+        fs::write(&log, "private conversation").unwrap();
+        let home = home.to_str().unwrap();
+        fake_process(
+            &proc_root,
+            42,
+            "codex",
+            &[
+                "codex",
+                "--dangerously-bypass-approvals-and-sandbox",
+                "secret prompt",
+            ],
+            &[("CODEX_HOME", home)],
+            &cwd,
+            Some(&log),
+        );
+        let found = find_in(view(&proc_root), 42).unwrap();
+        assert!(matches!(found.agent, Agent::Codex));
+        assert_eq!(found.path, Ok(log));
+        let command = found.resume_command();
+        assert_eq!(command, ["codex", "resume", id]);
+        assert!(!command.iter().any(|arg| arg.contains("secret")));
+    }
+
+    #[test]
+    fn claude_node_script_is_recognized_from_injected_proc() {
+        let tmp = tempfile::tempdir().unwrap();
+        let proc_root = tmp.path().join("proc");
+        let home = tmp.path().join("claude-home");
+        let cwd = tmp.path().join("work");
+        let id = "12345678-abcd-0000-0000-0123456789ab";
+        let log = home.join(format!("projects/demo/{id}.jsonl"));
+        fs::create_dir_all(log.parent().unwrap()).unwrap();
+        fs::create_dir_all(&cwd).unwrap();
+        fs::write(&log, "private conversation").unwrap();
+        let home = home.to_str().unwrap();
+        fake_process(
+            &proc_root,
+            43,
+            "node",
+            &["node", "/opt/claude-code/cli.js"],
+            &[("CLAUDE_CONFIG_DIR", home)],
+            &cwd,
+            Some(&log),
+        );
+        let found = find_in(view(&proc_root), 43).unwrap();
+        assert!(matches!(found.agent, Agent::Claude));
+        assert_eq!(found.resume_command(), ["claude", "--resume", id]);
+    }
+
+    #[test]
+    fn shared_codex_app_server_is_not_attributed_to_a_pane() {
+        let tmp = tempfile::tempdir().unwrap();
+        let proc_root = tmp.path().join("proc");
+        let home = tmp.path().join("codex-home");
+        let cwd = tmp.path().join("work");
+        fs::create_dir_all(&cwd).unwrap();
+        let home = home.to_str().unwrap();
+        fake_process(
+            &proc_root,
+            44,
+            "codex",
+            &["codex", "app-server"],
+            &[("CODEX_HOME", home)],
+            &cwd,
+            None,
+        );
+        assert!(find_in(view(&proc_root), 44).is_none());
+    }
+
+    #[test]
+    fn process_start_time_uses_injected_proc_root_and_clock() {
+        let tmp = tempfile::tempdir().unwrap();
+        let proc_root = tmp.path().join("proc");
+        let cwd = tmp.path().join("work");
+        fs::create_dir_all(&cwd).unwrap();
+        let proc = fake_process(&proc_root, 45, "codex", &["codex"], &[], &cwd, None);
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(10_000);
+        let hz = rustix::param::clock_ticks_per_second() as f64;
+        let age = (1000.0 - 200.0 / hz).max(0.0) + 1.0;
+        let expected = now.checked_sub(Duration::from_secs_f64(age)).unwrap();
+        assert_eq!(
+            started(
+                ProcView {
+                    root: &proc_root,
+                    now
+                },
+                &proc
+            ),
+            Some(expected)
+        );
     }
 }
 

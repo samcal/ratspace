@@ -134,9 +134,11 @@ fi
         // Give the real process inspector a single private socket to discover.
         let socket = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = socket.local_addr().unwrap().port();
-        std::os::unix::fs::symlink("/bin/sleep", home.join("orbit-server")).unwrap();
-        let service = Command::new(home.join("orbit-server"))
-            .arg("120")
+        let helper =
+            super::process_fixture::link(&std::env::current_exe().unwrap(), home, "orbit-server");
+        let service = Command::new(helper)
+            .args(["--exact", "process_fixture::helper"])
+            .env("RATSPACE_TEST_PROCESS_SECONDS", "600")
             .stdin(Stdio::from(OwnedFd::from(socket)))
             .spawn()
             .unwrap();

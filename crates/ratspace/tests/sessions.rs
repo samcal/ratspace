@@ -3,6 +3,8 @@
 mod client;
 #[path = "sessions/ports.rs"]
 mod ports;
+#[path = "support/process.rs"]
+mod process_fixture;
 #[path = "sessions/recovery.rs"]
 mod recovery;
 #[path = "sessions/snapshots.rs"]

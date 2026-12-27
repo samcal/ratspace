@@ -1,6 +1,6 @@
 //! A local Codex TUI may own the rollout itself or share an app server with
 //! other clients. Resuming a thread does not move its original dated log.
-use super::{matching_log, open_logs, started};
+use super::{ProcView, matching_log, open_logs, started};
 use rusqlite::{Connection, OpenFlags};
 use std::{
     ffi::OsStr,
@@ -43,7 +43,7 @@ impl<'a> Launch<'a> {
     }
 }
 
-pub(super) fn resolve(proc: &Path, home: &Path, args: &[&OsStr]) -> Match {
+pub(super) fn resolve(view: ProcView<'_>, proc: &Path, home: &Path, args: &[&OsStr]) -> Match {
     let root = home.join("sessions");
     let direct = open_logs(proc, &root);
     if let [file] = direct.as_slice() {
@@ -60,7 +60,7 @@ pub(super) fn resolve(proc: &Path, home: &Path, args: &[&OsStr]) -> Match {
         (_, cwd) => cwd,
     };
     let active = if direct.is_empty() {
-        daemon_logs(home, &root)
+        daemon_logs(view.root, home, &root)
     } else {
         direct
     };
@@ -69,17 +69,17 @@ pub(super) fn resolve(proc: &Path, home: &Path, args: &[&OsStr]) -> Match {
         cwd.as_deref(),
         Launch::from_args(args),
         &active,
-        started(proc).ok_or(WAITING)?,
+        started(view, proc).ok_or(WAITING)?,
     )
 }
 
-fn daemon_logs(home: &Path, root: &Path) -> Vec<PathBuf> {
+fn daemon_logs(proc_root: &Path, home: &Path, root: &Path) -> Vec<PathBuf> {
     let pid = fs::read(home.join("app-server-daemon/daemon.pid"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         .and_then(|json| json["pid"].as_u64());
     let Some(pid) = pid else { return Vec::new() };
-    open_logs(Path::new(&format!("/proc/{pid}")), root)
+    open_logs(&proc_root.join(pid.to_string()), root)
 }
 
 fn session_db(home: &Path) -> Option<Connection> {
@@ -350,6 +350,25 @@ mod tests {
             select(home, None, Launch::Explicit(ID), &[], SystemTime::now()),
             Ok(file)
         );
+    }
+
+    #[test]
+    fn daemon_logs_use_the_injected_proc_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let proc_root = tmp.path().join("proc");
+        let home = tmp.path().join("home");
+        let root = home.join("sessions");
+        let id = "01234567-abcd-0000-0000-0123456789ab";
+        let log_dir = root.join("2026/03/16");
+        fs::create_dir_all(&log_dir).unwrap();
+        let log = log_dir.join(format!("rollout-2026-03-16-{id}.jsonl"));
+        fs::write(&log, "private conversation").unwrap();
+        fs::create_dir_all(home.join("app-server-daemon")).unwrap();
+        fs::write(home.join("app-server-daemon/daemon.pid"), r#"{"pid":321}"#).unwrap();
+        let fds = proc_root.join("321/fd");
+        fs::create_dir_all(&fds).unwrap();
+        std::os::unix::fs::symlink(&log, fds.join("7")).unwrap();
+        assert_eq!(daemon_logs(&proc_root, &home, &root), vec![log]);
     }
 
     #[test]

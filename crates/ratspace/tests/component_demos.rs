@@ -2,6 +2,8 @@
 //! cargo test -p ratspace --test component_demos -- --ignored
 #[path = "component_demos/fixture.rs"]
 mod fixture;
+#[path = "support/process.rs"]
+mod process_fixture;
 
 use KeyCode::*;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
