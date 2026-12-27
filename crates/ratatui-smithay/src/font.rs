@@ -75,6 +75,14 @@ type CachedSize = (
     VecDeque<GlyphKey>,
 );
 
+#[derive(Clone, Copy)]
+struct ShapeStyle {
+    font_size: f32,
+    bold: bool,
+    italic: bool,
+    line_height: Option<f32>,
+}
+
 /// Shapes text with Parley and rasterizes its glyphs with Swash.
 pub(super) struct FontRenderer {
     font_family: String,
@@ -111,10 +119,12 @@ impl FontRenderer {
             &mut font_context,
             &font_families,
             "M",
-            font_size,
-            false,
-            false,
-            None,
+            ShapeStyle {
+                font_size,
+                bold: false,
+                italic: false,
+                line_height: None,
+            },
         );
         let line = metrics
             .lines()
@@ -159,10 +169,12 @@ impl FontRenderer {
                 &mut self.font_context,
                 &self.font_families,
                 "M",
-                font_size,
-                false,
-                false,
-                None,
+                ShapeStyle {
+                    font_size,
+                    bold: false,
+                    italic: false,
+                    line_height: None,
+                },
             );
             let line = metrics
                 .lines()
@@ -286,10 +298,12 @@ impl FontRenderer {
             &mut self.font_context,
             emoji_families.as_deref().unwrap_or(&self.font_families),
             text,
-            self.font_size,
-            key.bold,
-            key.italic,
-            Some(height as f32),
+            ShapeStyle {
+                font_size: self.font_size,
+                bold: key.bold,
+                italic: key.italic,
+                line_height: Some(height as f32),
+            },
         );
         let block_character = text
             .chars()
@@ -411,25 +425,22 @@ impl FontRenderer {
         font_context: &mut FontContext,
         font_families: &[FontFamilyName<'static>],
         text: &str,
-        font_size: f32,
-        bold: bool,
-        italic: bool,
-        line_height: Option<f32>,
+        style: ShapeStyle,
     ) -> Layout<()> {
         let mut builder = layout_context.ranged_builder(font_context, text, 1.0, true);
         builder.push_default(StyleProperty::FontFamily(font_families.into()));
-        builder.push_default(StyleProperty::FontSize(font_size));
-        builder.push_default(StyleProperty::FontWeight(if bold {
+        builder.push_default(StyleProperty::FontSize(style.font_size));
+        builder.push_default(StyleProperty::FontWeight(if style.bold {
             FontWeight::BOLD
         } else {
             FontWeight::NORMAL
         }));
-        builder.push_default(StyleProperty::FontStyle(if italic {
+        builder.push_default(StyleProperty::FontStyle(if style.italic {
             FontStyle::Italic
         } else {
             FontStyle::Normal
         }));
-        if let Some(line_height) = line_height {
+        if let Some(line_height) = style.line_height {
             builder.push_default(StyleProperty::LineHeight(LineHeight::Absolute(line_height)));
         }
         let mut layout = builder.build(text);
