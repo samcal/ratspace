@@ -206,6 +206,22 @@ mod tests {
     }
 
     #[test]
+    fn pointer_natural_scroll_defaults_false_and_parses_booleans() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(CONFIG_FILE);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let load = || Config::load_from([root.path().to_owned()]);
+        assert!(!load().unwrap().pointer.natural_scroll);
+        fs::write(&path, "[pointer]\nnatural_scroll = true").unwrap();
+        assert!(load().unwrap().pointer.natural_scroll);
+        fs::write(&path, "[pointer]\nnatural_scroll = false").unwrap();
+        assert!(!load().unwrap().pointer.natural_scroll);
+        fs::write(&path, "[pointer]\nnatural_scroll = \"yes\"").unwrap();
+        let error = load().unwrap_err();
+        assert!(format!("{error:#}").contains(path.to_str().unwrap()));
+    }
+
+    #[test]
     fn invalid_config_reports_its_path_instead_of_falling_back() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join(CONFIG_FILE);

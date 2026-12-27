@@ -1520,6 +1520,89 @@ fn touchpad_scroll_moves_individual_rows_and_reloads_without_changing_wheel_step
 }
 
 #[test]
+fn natural_scroll_inverts_scrollback_and_wheel_steps_after_reload() {
+    let home = Home::new();
+    let peer = Viewer::attach(&home.run(&["open", "work"]));
+    home.run(&[
+        "-s",
+        "work",
+        "send",
+        "-b",
+        "pane-1",
+        "--submit",
+        "seq 1 100",
+    ]);
+    let first = || {
+        let capture = home.run(&["-s", "work", "capture", "-b", "pane-1"]);
+        capture["text"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .next()
+            .and_then(|line| line.trim().parse::<i32>().ok())
+            .unwrap_or_default()
+    };
+    until(|| first() > 50);
+    let initial = first();
+    peer.send(json!({"Pointer":{"Motion":{"time":1,"data":[0.5,0.5]}}}));
+    let scroll = |source: &str, pixels: Option<f64>, ticks: Option<f64>| {
+        peer.send(json!({"Pointer":{"Scroll":{"time":2,"data":{
+            "source":source,"amount":[pixels,null],"v120":[ticks,null],"inverted":[false,false]
+        }}}}));
+    };
+    scroll("Finger", Some(-3.0), None);
+    scroll("Finger", Some(-3.0), None);
+    until(|| first() == initial - 1);
+    home.config("pointer.natural_scroll = true");
+    home.run(&["-s", "work", "reload"]);
+    scroll("Finger", Some(3.0), None);
+    scroll("Finger", Some(3.0), None);
+    until(|| first() == initial - 2);
+    scroll("Wheel", None, Some(120.0));
+    until(|| first() == initial - 5);
+    home.config("pointer.natural_scroll = false");
+    home.run(&["-s", "work", "reload"]);
+    scroll("Wheel", None, Some(-120.0));
+    until(|| first() == initial - 8);
+}
+
+#[test]
+fn natural_scroll_inverts_tab_swipes_after_reload() {
+    let home = Home::new();
+    let peer = Viewer::attach(&home.run(&["open", "work"]));
+    peer.shortcut(28, false);
+    peer.shortcut(28, false);
+    until(|| home.run(&["tab", "list"]).as_array().unwrap().len() == 3);
+    peer.shortcut(11, false); // Super+2
+    let focused = || {
+        home.run(&["tab", "list"])
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|tab| tab["focused"] == true)
+            .unwrap()
+    };
+    until(|| focused() == 1);
+    peer.send(json!({"Pointer":{"Motion":{"time":1,"data":[0.5,0.5]}}}));
+    let swipe = |horizontal: f64| {
+        peer.send(json!({"Pointer":{"Scroll":{"time":2,"data":{
+            "source":"Finger","amount":[null,horizontal],"v120":[null,null],"inverted":[false,false]
+        }}}}));
+    };
+    let stop = || swipe(0.0);
+    swipe(90.0);
+    until(|| focused() == 2);
+    stop();
+    home.config("pointer.natural_scroll = true");
+    home.run(&["-s", "work", "reload"]);
+    peer.shortcut(11, false); // Super+2
+    until(|| focused() == 1);
+    swipe(90.0);
+    until(|| focused() == 0);
+    stop();
+}
+
+#[test]
 fn reload_can_finish_a_space_transition_and_disable_motion() {
     let home = Home::new();
     home.config("compositor.animations.space_ms = 30000");
@@ -1618,6 +1701,99 @@ fn space_zoom_scales_the_frame_without_reflowing_the_client() {
             tap(9); // Escape leaves resize mode
             until(|| home.run(&["app", "list"])[0]["focused"] == true);
             home.run(&["close", "pane-1"]);
+        },
+    );
+}
+
+#[test]
+fn natural_scroll_inverts_space_pan_and_wheel_zoom() {
+    use std::os::unix::fs::FileExt;
+    let home = Home::new();
+    let config = |natural: bool| {
+        format!(
+            "compositor.animations.enabled = false\nbar.command = []\npointer.natural_scroll = {natural}"
+        )
+    };
+    home.config(&config(false));
+    let info = home.run(&["open", "work", "--size", "1280x720"]);
+    let peer = Viewer::connect(&info);
+    assert_eq!(peer.receive().0, json!({"Hello":1}));
+    peer.send(json!({"Resize":{"width":1280,"height":720,"scale":1.0}}));
+    let frame = peer.receive().1.unwrap();
+    home.run(&["mode", "space"]);
+    client::exercise_with_buffer(
+        UnixStream::connect(info["wayland_display"].as_str().unwrap()).unwrap(),
+        (64, 64),
+        |_| {
+            let next = || {
+                peer.send(json!("Ready"));
+                assert!(peer.receive().0["Frame"].is_object());
+            };
+            // The shared-memory client is a black square on a non-black starfield.
+            let black_bounds = || {
+                let mut pixels = vec![0; 1280 * 720 * 4];
+                frame.read_exact_at(&mut pixels, 0).unwrap();
+                let mut bounds = (1280usize, 720usize, 0usize, 0usize);
+                for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+                    if pixel[..3] == [0, 0, 0] {
+                        let x = i % 1280;
+                        let y = i / 1280;
+                        bounds.0 = bounds.0.min(x);
+                        bounds.1 = bounds.1.min(y);
+                        bounds.2 = bounds.2.max(x);
+                        bounds.3 = bounds.3.max(y);
+                    }
+                }
+                bounds
+            };
+            let wheel = |ticks: f64| {
+                peer.send(json!({"Pointer":{"Scroll":{"time":2,"data":{
+                    "source":"Wheel","amount":[null,null],"v120":[ticks,null],"inverted":[false,false]
+                }}}}));
+            };
+            next();
+            let initial = black_bounds();
+            assert!(
+                initial.2 > initial.0 && initial.3 > initial.1,
+                "{initial:?}"
+            );
+            // Wheel over blank space pans the Space camera.
+            peer.send(json!({"Pointer":{"Motion":{"time":1,"data":[0.01,0.01]}}}));
+            wheel(480.0);
+            next();
+            let panned = black_bounds();
+            assert!(panned.1 < initial.1, "{panned:?} vs {initial:?}");
+            home.config(&config(true));
+            home.run(&["-s", "work", "reload"]);
+            wheel(480.0);
+            next();
+            let reversed = black_bounds();
+            assert!(reversed.1 > panned.1, "{reversed:?} vs {panned:?}");
+            // Ctrl+wheel over the app zooms; natural scrolling flips the direction.
+            let width = |bounds: (usize, usize, usize, usize)| bounds.2 - bounds.0 + 1;
+            let settle = || {
+                std::thread::sleep(Duration::from_millis(250));
+                next();
+            };
+            peer.send(json!({"Pointer":{"Motion":{"time":1,"data":[0.5,0.5]}}}));
+            home.config(&config(false));
+            home.run(&["-s", "work", "reload"]);
+            let start = width(black_bounds());
+            peer.key(37, true); // Ctrl
+            wheel(120.0);
+            settle();
+            let out = width(black_bounds());
+            peer.key(37, false);
+            home.config(&config(true));
+            home.run(&["-s", "work", "reload"]);
+            peer.key(37, true);
+            wheel(120.0);
+            settle();
+            let zoomed_in = width(black_bounds());
+            peer.key(37, false);
+            assert!(out < start, "{out} vs {start}");
+            assert!(zoomed_in > out, "{zoomed_in} vs {out}");
+            home.run(&["-s", "work", "close", "pane-1"]);
         },
     );
 }

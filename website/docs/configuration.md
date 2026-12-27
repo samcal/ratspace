@@ -77,6 +77,16 @@ layout = "fr" # or "de", "us(dvorak)"
 
 Shortcuts use unshifted characters. On AZERTY, rebind the tab shortcuts to the symbols on the number row.
 
+## Scrolling
+
+Set `natural_scroll` to reverse scroll direction for touchpads and wheels, then run `ratspace reload`. It applies to terminal scrollback, component panes, forwarded apps, Space panning, tab swipes and zoom.
+
+```toml
+[pointer]
+natural_scroll = true
+touchpad_scroll_speed = 1.5
+```
+
 ## Status bar
 
 Hold <kbd>Super</kbd> for tab numbers or <kbd>Super</kbd>+<kbd>Shift</kbd> for the full bar.

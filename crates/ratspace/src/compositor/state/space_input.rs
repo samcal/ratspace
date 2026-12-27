@@ -254,13 +254,19 @@ impl State {
                 None
             }
             InputEvent::PointerAxis { event } => {
-                let vertical = event
-                    .amount(Axis::Vertical)
-                    .or_else(|| event.amount_v120(Axis::Vertical).map(|v| v / 8.0))
+                let vertical = self
+                    .scroll_amount::<I>(&event, Axis::Vertical)
+                    .or_else(|| {
+                        self.scroll_v120::<I>(&event, Axis::Vertical)
+                            .map(|v| v / 8.0)
+                    })
                     .unwrap_or(0.0);
-                let horizontal = event
-                    .amount(Axis::Horizontal)
-                    .or_else(|| event.amount_v120(Axis::Horizontal).map(|v| v / 8.0))
+                let horizontal = self
+                    .scroll_amount::<I>(&event, Axis::Horizontal)
+                    .or_else(|| {
+                        self.scroll_v120::<I>(&event, Axis::Horizontal)
+                            .map(|v| v / 8.0)
+                    })
                     .unwrap_or(0.0);
                 let modifiers = self
                     .seat
@@ -299,8 +305,8 @@ impl State {
                 if modifiers.ctrl && vertical != 0.0 {
                     self.cancel_space_camera();
                     self.space.zoom_anchor = self.pointer_location.unwrap_or((0.0, 0.0));
-                    let zoom = event
-                        .amount_v120(Axis::Vertical)
+                    let zoom = self
+                        .scroll_v120::<I>(&event, Axis::Vertical)
                         .map(|value| -value / 120.0)
                         .unwrap_or(-vertical / 24.0);
                     // Reuse half-point font sizes instead of rasterizing a new font

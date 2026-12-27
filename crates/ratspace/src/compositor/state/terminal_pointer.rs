@@ -360,8 +360,10 @@ impl State {
         location: (f64, f64),
         event: &impl PointerAxisEvent<I>,
     ) -> bool {
-        let wheel = event.amount_v120(Axis::Vertical);
-        let pixels = event.amount(Axis::Vertical).unwrap_or_default();
+        let wheel = self.scroll_v120::<I>(event, Axis::Vertical);
+        let pixels = self
+            .scroll_amount::<I>(event, Axis::Vertical)
+            .unwrap_or_default();
         if wheel.unwrap_or(pixels) == 0.0 {
             return false;
         }

@@ -2,7 +2,9 @@
 
 use super::State;
 use smithay::{
-    backend::input::{Axis, AxisSource, Event, InputBackend, PointerAxisEvent},
+    backend::input::{
+        Axis, AxisRelativeDirection, AxisSource, Event, InputBackend, PointerAxisEvent,
+    },
     input::pointer::AxisFrame,
 };
 use std::time::{Duration, Instant};
@@ -20,9 +22,54 @@ pub(super) fn continuous(source: AxisSource) -> bool {
     matches!(source, AxisSource::Finger | AxisSource::Continuous)
 }
 
+fn scroll_sign(natural: bool) -> f64 {
+    if natural { -1.0 } else { 1.0 }
+}
+
+fn flip_relative_direction(
+    direction: AxisRelativeDirection,
+    natural: bool,
+) -> AxisRelativeDirection {
+    if !natural {
+        return direction;
+    }
+    match direction {
+        AxisRelativeDirection::Identical => AxisRelativeDirection::Inverted,
+        AxisRelativeDirection::Inverted => AxisRelativeDirection::Identical,
+    }
+}
+
 impl State {
-    /// Apply the speed exactly once, on the host. Keep wheel ticks, gesture
-    /// thresholds, relative direction and finger-stop events in native units.
+    pub(super) fn scroll_amount<I: InputBackend>(
+        &self,
+        event: &impl PointerAxisEvent<I>,
+        axis: Axis,
+    ) -> Option<f64> {
+        event
+            .amount(axis)
+            .map(|value| value * scroll_sign(self.natural_scroll))
+    }
+
+    pub(super) fn scroll_v120<I: InputBackend>(
+        &self,
+        event: &impl PointerAxisEvent<I>,
+        axis: Axis,
+    ) -> Option<f64> {
+        event
+            .amount_v120(axis)
+            .map(|value| value * scroll_sign(self.natural_scroll))
+    }
+
+    pub(super) fn scroll_relative_direction<I: InputBackend>(
+        &self,
+        event: &impl PointerAxisEvent<I>,
+        axis: Axis,
+    ) -> AxisRelativeDirection {
+        flip_relative_direction(event.relative_direction(axis), self.natural_scroll)
+    }
+
+    /// Apply speed and natural scrolling exactly once, on the host. Keep wheel
+    /// ticks, gesture thresholds and finger-stop events in native units.
     pub(super) fn forward_scroll<I: InputBackend>(&mut self, event: &impl PointerAxisEvent<I>) {
         let source = event.source();
         let scale = if continuous(source) {
@@ -32,17 +79,18 @@ impl State {
         };
         let mut frame = AxisFrame::new(Event::time(event) as u32).source(source);
         for axis in [Axis::Horizontal, Axis::Vertical] {
-            if let Some(value) = event.amount(axis) {
+            if let Some(value) = self.scroll_amount::<I>(event, axis) {
                 if value == 0.0 && source == AxisSource::Finger {
                     frame = frame.stop(axis);
                 } else if value != 0.0 {
                     frame = frame.value(axis, value * scale);
                 }
             }
-            if let Some(steps) = event.amount_v120(axis) {
+            if let Some(steps) = self.scroll_v120::<I>(event, axis) {
                 frame = frame.v120(axis, steps as i32);
             }
-            frame = frame.relative_direction(axis, event.relative_direction(axis));
+            frame =
+                frame.relative_direction(axis, self.scroll_relative_direction::<I>(event, axis));
         }
         let pointer = self.seat.get_pointer().expect("pointer was created");
         pointer.axis(self, frame);
@@ -61,6 +109,9 @@ impl State {
             self.tab_swipe = TabSwipe::default();
             return false;
         }
+        let sign = scroll_sign(self.natural_scroll);
+        let horizontal = horizontal.map(|value| value * sign);
+        let vertical = vertical.map(|value| value * sign);
         let now = Instant::now();
         if self
             .tab_swipe
@@ -125,5 +176,32 @@ impl State {
         self.redraw_terminal()?;
         self.request_redraw();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn natural_scroll_flips_axes_and_relative_direction() {
+        assert_eq!(scroll_sign(false), 1.0);
+        assert_eq!(scroll_sign(true), -1.0);
+        assert_eq!(
+            flip_relative_direction(AxisRelativeDirection::Identical, false),
+            AxisRelativeDirection::Identical
+        );
+        assert_eq!(
+            flip_relative_direction(AxisRelativeDirection::Inverted, false),
+            AxisRelativeDirection::Inverted
+        );
+        assert_eq!(
+            flip_relative_direction(AxisRelativeDirection::Identical, true),
+            AxisRelativeDirection::Inverted
+        );
+        assert_eq!(
+            flip_relative_direction(AxisRelativeDirection::Inverted, true),
+            AxisRelativeDirection::Identical
+        );
     }
 }

@@ -1,8 +1,7 @@
 //! Pointer input for the leader overlay and external layer surfaces.
 
 use smithay::backend::input::{
-    Axis, ButtonState, Event, InputBackend, InputEvent, MouseButton, PointerAxisEvent,
-    PointerButtonEvent,
+    Axis, ButtonState, Event, InputBackend, InputEvent, MouseButton, PointerButtonEvent,
 };
 
 use super::State;
@@ -142,9 +141,9 @@ impl State {
             InputEvent::PointerAxis { event } => {
                 let point = self.pointer_location.unwrap_or((0.0, 0.0));
                 if self.leader_pressed_at.is_some() && self.status_hit(point).is_some() {
-                    let amount = event
-                        .amount_v120(Axis::Vertical)
-                        .or_else(|| event.amount(Axis::Vertical))
+                    let amount = self
+                        .scroll_v120::<I>(&event, Axis::Vertical)
+                        .or_else(|| self.scroll_amount::<I>(&event, Axis::Vertical))
                         .unwrap_or(0.0);
                     if amount != 0.0 {
                         self.status_click(point, if amount < 0.0 { 4 } else { 5 });

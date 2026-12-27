@@ -28,6 +28,11 @@ impl Pointer {
         {
             let _ = device.config_scroll_set_method(ScrollMethod::TwoFinger);
         }
+        if device.config_scroll_has_natural_scroll() {
+            // The session host applies natural scrolling centrally, so keep
+            // devices in the traditional direction to avoid double inversion.
+            let _ = device.config_scroll_set_natural_scroll_enabled(false);
+        }
         if device.has_capability(DeviceCapability::Pointer) && device.config_accel_is_available() {
             apply_speed(device, &self.config);
             self.devices.push(device.clone());
